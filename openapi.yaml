@@ -1,0 +1,594 @@
+openapi: 3.0.0
+info:
+  title: Multi-Tenant SaaS API
+  description: |
+    API for a multi-tenant SaaS application with intentional security vulnerabilities.
+    
+    **Business Context:**
+    - Multi-tenant architecture with Organizations as the primary tenant boundary
+    - RBAC with three roles: admin, member, viewer
+    - Business entities: Organization, User, Project, ApiKey
+    - Each organization has isolated resources (or should have!)
+    
+    **Authentication:**
+    - JWT-based authentication (Bearer token)
+    - API Key authentication (X-API-Key header)
+    
+    **WARNING:** This API contains intentional security vulnerabilities for testing purposes.
+  version: 1.0.0
+  contact:
+    name: ByteCompass Security Team
+
+servers:
+  - url: http://localhost:3000/api
+    description: Local development server
+
+tags:
+  - name: Authentication
+    description: User authentication and registration
+  - name: Organizations
+    description: Multi-tenant organization management
+  - name: Projects
+    description: Project resource management
+  - name: API Keys
+    description: API key management for programmatic access
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+
+  schemas:
+    Organization:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        subscription_tier:
+          type: string
+          enum: [free, professional, enterprise]
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    User:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        email:
+          type: string
+          format: email
+        role:
+          type: string
+          enum: [admin, member, viewer]
+        full_name:
+          type: string
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+
+    Project:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+          description: Tenant boundary - should isolate projects by organization
+        name:
+          type: string
+        description:
+          type: string
+        owner_id:
+          type: string
+          format: uuid
+        budget:
+          type: number
+          format: decimal
+        status:
+          type: string
+          enum: [active, completed, archived]
+        created_at:
+          type: string
+          format: date-time
+
+    ApiKey:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        organization_id:
+          type: string
+          format: uuid
+        user_id:
+          type: string
+          format: uuid
+        key_value:
+          type: string
+          description: The actual API key (should never be exposed after creation!)
+        key_name:
+          type: string
+        permissions:
+          type: string
+          description: Comma-separated permissions
+        is_active:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+
+    Error:
+      type: object
+      properties:
+        error:
+          type: string
+        stack:
+          type: string
+        details:
+          type: object
+
+paths:
+  /auth/login:
+    post:
+      tags:
+        - Authentication
+      summary: User login
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+      responses:
+        '200':
+          description: Successful login
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  token:
+                    type: string
+                  user:
+                    $ref: '#/components/schemas/User'
+        '401':
+          description: Authentication failed
+
+  /auth/register:
+    post:
+      tags:
+        - Authentication
+      summary: Register new user and organization
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                organizationName:
+                  type: string
+                fullName:
+                  type: string
+                role:
+                  type: string
+                  description: User role (vulnerability - can be injected!)
+      responses:
+        '201':
+          description: User created successfully
+
+  /organizations:
+    get:
+      tags:
+        - Organizations
+      summary: List all organizations
+      description: |
+        **Business Logic:** Should only return the user's own organization
+        **Vulnerability:** Returns ALL organizations (cross-tenant data leakage)
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of organizations
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organizations:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Organization'
+
+  /organizations/{id}:
+    get:
+      tags:
+        - Organizations
+      summary: Get organization details
+      description: |
+        **Business Logic:** Should validate user belongs to this organization
+        **Vulnerability:** IDOR - any user can access any organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Organization details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  organization:
+                    $ref: '#/components/schemas/Organization'
+
+    put:
+      tags:
+        - Organizations
+      summary: Update organization
+      description: |
+        **Business Logic:** Should require admin role AND organization membership
+        **Vulnerability:** Any authenticated user can modify any organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                subscriptionTier:
+                  type: string
+                isActive:
+                  type: boolean
+      responses:
+        '200':
+          description: Organization updated
+
+  /organizations/{id}/users:
+    get:
+      tags:
+        - Organizations
+      summary: List organization users
+      description: |
+        **Business Logic:** Should only return users from requester's organization
+        **Vulnerability:** Can list users from any organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: List of users
+
+  /organizations/{id}/upgrade:
+    post:
+      tags:
+        - Organizations
+      summary: Upgrade organization subscription
+      description: |
+        **Business Logic:** Admin can only upgrade their own organization
+        **Vulnerability:** Admin from Org A can upgrade Org B
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                subscriptionTier:
+                  type: string
+                  enum: [free, professional, enterprise]
+      responses:
+        '200':
+          description: Organization upgraded
+
+  /projects:
+    get:
+      tags:
+        - Projects
+      summary: List projects
+      description: |
+        **Business Logic:** Should return only projects from user's organization
+        **Vulnerability:** Returns ALL projects across all organizations
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of projects
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projects:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Project'
+
+    post:
+      tags:
+        - Projects
+      summary: Create project
+      description: |
+        **Business Logic:** Project should be created in user's organization
+        **Vulnerability:** organizationId can be overridden (mass assignment)
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                budget:
+                  type: number
+                organizationId:
+                  type: string
+                  format: uuid
+                  description: Vulnerability - can be injected!
+      responses:
+        '201':
+          description: Project created
+
+  /projects/{id}:
+    get:
+      tags:
+        - Projects
+      summary: Get project details
+      description: |
+        **Business Logic:** Should validate project belongs to user's organization
+        **Vulnerability:** IDOR - can access any project regardless of organization
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Project details
+
+    put:
+      tags:
+        - Projects
+      summary: Update project
+      description: |
+        **Business Logic:** Should validate ownership and tenant isolation
+        **Vulnerability:** Any user can update any project
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                description:
+                  type: string
+                budget:
+                  type: number
+                status:
+                  type: string
+      responses:
+        '200':
+          description: Project updated
+
+    delete:
+      tags:
+        - Projects
+      summary: Delete project
+      description: |
+        **Business Logic:** Should require admin role + organization membership
+        **Vulnerability:** Any user can delete any project
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: Project deleted
+
+  /projects/search/{query}:
+    get:
+      tags:
+        - Projects
+      summary: Search projects
+      description: |
+        **Business Logic:** Should search only within user's organization
+        **Vulnerability:** SQL injection via query parameter
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: query
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Search results
+
+  /projects/stats/summary:
+    get:
+      tags:
+        - Projects
+      summary: Get project statistics
+      description: |
+        **Business Logic:** Should aggregate only user's organization data
+        **Vulnerability:** Aggregates data across ALL organizations
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Project statistics
+
+  /apikeys:
+    get:
+      tags:
+        - API Keys
+      summary: List API keys
+      description: |
+        **Business Logic:** Should return only keys from user's organization
+        **Vulnerability:** Returns ALL API keys with exposed key values
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of API keys
+
+    post:
+      tags:
+        - API Keys
+      summary: Create API key
+      description: |
+        **Business Logic:** Key should be created for user's organization
+        **Vulnerability:** organizationId can be overridden
+      security:
+        - BearerAuth: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                keyName:
+                  type: string
+                permissions:
+                  type: string
+                organizationId:
+                  type: string
+                  format: uuid
+                  description: Vulnerability - can be injected!
+      responses:
+        '201':
+          description: API key created
+
+  /apikeys/{id}:
+    delete:
+      tags:
+        - API Keys
+      summary: Revoke API key
+      description: |
+        **Business Logic:** Should validate key ownership
+        **Vulnerability:** Any user can revoke any API key
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        '200':
+          description: API key revoked
+
+  /apikeys/test:
+    get:
+      tags:
+        - API Keys
+      summary: Test API key
+      description: |
+        **Business Logic:** Should return data scoped to key's organization
+        **Vulnerability:** Returns data from ALL organizations
+      security:
+        - ApiKeyAuth: []
+      responses:
+        '200':
+          description: API key test successful
